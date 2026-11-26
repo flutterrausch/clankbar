@@ -448,7 +448,7 @@ struct UsageBar: View {
                     RoundedRectangle(cornerRadius: 1)
                         .fill(Color.primary.opacity(0.6))
                         .frame(width: 2, height: g.size.height + 4)
-                        .offset(x: min(g.size.width - 2, max(0, g.size.width * expectedLeft / 100 - 1)))
+                        .offset(x: g.size.width * expectedLeft / 100 - 1)
                 }
             }
         }
