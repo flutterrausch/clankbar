@@ -24,45 +24,45 @@ struct Limit: Identifiable, Codable {
     var left: Double { max(0, 100 - used) }
 
     /// Usage you'd be at if spending evenly over the window.
-    var expected: Double? {
+    func expected(at now: Date) -> Double? {
         guard let resetsAt else { return nil }
-        let elapsed = window - resetsAt.timeIntervalSinceNow
+        let elapsed = window - resetsAt.timeIntervalSince(now)
         return min(100, max(0, elapsed / window * 100))
     }
 
-    var paceText: String? {
-        guard let expected else { return nil }
+    func paceText(at now: Date) -> String? {
+        guard let expected = expected(at: now) else { return nil }
         let d = used - expected
         if abs(d) < 2 { return "On pace" }
         return String(format: "%.0f%% %@", abs(d), d > 0 ? "in deficit" : "in reserve")
     }
 
-    var inDeficit: Bool { (expected.map { used - $0 >= 2 }) ?? false }
+    func inDeficit(at now: Date) -> Bool { (expected(at: now).map { used - $0 >= 2 }) ?? false }
 
     /// How worried to look, 0...1, for the bar color. Grows with where the current rate would end
     /// the window (fine up to 100%, full at 160%), faded in over its first 10% while the rate is
     /// still jumpy, and as the limit runs low (full at 5% left).
-    var severity: Double {
+    func severity(at now: Date) -> Double {
         let low = (25 - left) / 20
-        guard let expected, expected > 0 else { return min(1, max(0, low)) }
+        guard let expected = expected(at: now), expected > 0 else { return min(1, max(0, low)) }
         let projected = used / (expected / 100)
         let pace = min(1, (projected - 100) / 60) * min(1, expected / 10)
         return min(1, max(0, pace, low))
     }
 
     /// Only set when the average rate so far would hit the limit before the reset.
-    var runsOut: String? {
+    func runsOut(at now: Date) -> String? {
         guard let resetsAt else { return nil }
-        let elapsed = window - resetsAt.timeIntervalSinceNow
-        guard used > 0, elapsed > 300, inDeficit else { return nil }  // keep in line with the pace text
+        let elapsed = window - resetsAt.timeIntervalSince(now)
+        guard used > 0, elapsed > 300, inDeficit(at: now) else { return nil }  // keep in line with the pace text
         let runout = elapsed * (100 - used) / used
-        guard runout < resetsAt.timeIntervalSinceNow else { return nil }
-        return "Runs out in \(relative(Date(timeIntervalSinceNow: runout)))"
+        guard runout < resetsAt.timeIntervalSince(now) else { return nil }
+        return "Runs out in \(relative(now.addingTimeInterval(runout), now: now))"
     }
 
     /// A stored value brought up to date: once the reset time has passed, the window is empty again.
-    func aged() -> Limit {
-        guard let resetsAt, resetsAt <= Date() else { return self }
+    func aged(at now: Date) -> Limit {
+        guard let resetsAt, resetsAt <= now else { return self }
         return Limit(id: id, label: label, used: 0, resetsAt: nil, window: window, wasResetAt: resetsAt)
     }
 }
@@ -99,15 +99,15 @@ enum AccountStore {
 }
 
 /// "12:49", or "Thu 19:59" when it's not today.
-func clock(_ date: Date) -> String {
+func clock(_ date: Date, now: Date) -> String {
     let f = DateFormatter()
-    f.setLocalizedDateFormatFromTemplate(Calendar.current.isDateInToday(date) ? "HHmm" : "EEEHHmm")
+    f.setLocalizedDateFormatFromTemplate(Calendar.current.isDate(date, inSameDayAs: now) ? "HHmm" : "EEEHHmm")
     return f.string(from: date)
 }
 
 /// "4h 1m (12:49)", or "2d 11h (Thu 19:59)" when it's not today.
-func relative(_ date: Date) -> String {
-    "\(duration(date.timeIntervalSinceNow)) (\(clock(date)))"
+func relative(_ date: Date, now: Date) -> String {
+    "\(duration(date.timeIntervalSince(now))) (\(clock(date, now: now)))"
 }
 
 func duration(_ t: TimeInterval) -> String {
@@ -309,6 +309,9 @@ final class UsageModel: ObservableObject {
     @Published var notice: String?
     @Published var others = AccountStore.others(than: nil)
     @Published var loading = false
+    /// The time every relative text is computed against. Ticked by the app delegate, because
+    /// SwiftUI skips redrawing views whose limits haven't changed, which froze their countdowns.
+    @Published var now = Date()
     var onChange: (() -> Void)?
     private var retries = 0
 
@@ -319,6 +322,7 @@ final class UsageModel: ObservableObject {
             do {
                 let s = try await ClaudeAPI.fetch()
                 snapshot = s
+                now = s.updated
                 if s.email != ClaudeAPI.unknownEmail { AccountStore.save(s) }
                 others = AccountStore.others(than: s.email)
                 error = nil
@@ -454,6 +458,7 @@ struct UsageBar: View {
 
 struct LimitView: View {
     let limit: Limit
+    let now: Date
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -462,20 +467,21 @@ struct LimitView: View {
                 Spacer()
                 Text("\(Int(limit.left.rounded()))% left").font(.system(size: 12)).monospacedDigit()
             }
-            UsageBar(severity: limit.severity, left: limit.left, expectedLeft: limit.expected.map { 100 - $0 })
+            let severity = limit.severity(at: now)
+            UsageBar(severity: severity, left: limit.left, expectedLeft: limit.expected(at: now).map { 100 - $0 })
             HStack {
-                if let r = limit.resetsAt { Text("Reset \(relative(r))") }
-                else if let r = limit.wasResetAt { Text("Reset at \(clock(r))") }
+                if let r = limit.resetsAt { Text("Reset \(relative(r, now: now))") }
+                else if let r = limit.wasResetAt { Text("Reset at \(clock(r, now: now))") }
                 else { Text("Not started yet") }
                 Spacer()
-                if let p = limit.paceText {
-                    Text(p).foregroundStyle(limit.inDeficit && limit.severity >= 0.5 ? Color.orange : Color.secondary)
+                if let p = limit.paceText(at: now) {
+                    Text(p).foregroundStyle(limit.inDeficit(at: now) && severity >= 0.5 ? Color.orange : Color.secondary)
                 }
             }
             .font(.system(size: 11))
             .foregroundStyle(.secondary)
-            if let r = limit.runsOut {
-                Text(r).font(.system(size: 11)).foregroundStyle(limit.severity >= 0.5 ? Color.orange : Color.secondary)
+            if let r = limit.runsOut(at: now) {
+                Text(r).font(.system(size: 11)).foregroundStyle(severity >= 0.5 ? Color.orange : Color.secondary)
             }
         }
     }
@@ -506,23 +512,24 @@ struct AccountLabel: View {
 }
 
 /// "Last seen 19:59" next to an account that isn't active.
-func lastSeen(_ date: Date) -> String { "Last seen \(clock(date))" }
+func lastSeen(_ date: Date, now: Date) -> String { "Last seen \(clock(date, now: now))" }
 
 /// An account that isn't active in the desktop app, from its last-seen numbers: same layout, dimmed.
 struct OtherAccountView: View {
     let snapshot: Snapshot
     let account: AccountLabel
+    let now: Date
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
                 account
                 Spacer(minLength: 8)
-                Text(lastSeen(snapshot.updated)).font(.system(size: 11)).fixedSize()
+                Text(lastSeen(snapshot.updated, now: now)).font(.system(size: 11)).fixedSize()
             }
             .foregroundStyle(.secondary)
-            ForEach(snapshot.limits.map { $0.aged() }) { l in
-                LimitView(limit: l)
+            ForEach(snapshot.limits.map { $0.aged(at: now) }) { l in
+                LimitView(limit: l, now: now)
             }
         }
         .opacity(0.55)
@@ -553,9 +560,7 @@ struct PopoverView: View {
                 Spacer(minLength: 8)
                 if model.loading { ProgressView().controlSize(.small) }
                 else if let s = model.snapshot {
-                    TimelineView(.periodic(from: .now, by: 30)) { _ in
-                        Text(updatedText(s.updated)).font(.system(size: 11)).fixedSize()
-                    }
+                    Text(updatedText(s.updated)).font(.system(size: 11)).fixedSize()
                 }
             }
             .foregroundStyle(.secondary)
@@ -568,14 +573,14 @@ struct PopoverView: View {
             }
             if let s = model.snapshot {
                 ForEach(s.limits) { l in
-                    LimitView(limit: l)
+                    LimitView(limit: l, now: model.now)
                 }
             } else if model.error == nil {
                 Text("Loading…").foregroundStyle(.secondary)
             }
             ForEach(Array(model.others.enumerated()), id: \.element.email) { i, o in
                 Divider()
-                OtherAccountView(snapshot: o, account: account(o, fake: i + 1))
+                OtherAccountView(snapshot: o, account: account(o, fake: i + 1), now: model.now)
             }
             Divider()
             VStack(alignment: .leading, spacing: 2) {
@@ -602,7 +607,7 @@ struct PopoverView: View {
             lines.append(account(s, fake: 0).idealWidth + max(small("Updated just now"), small("Updated 99m ago")))
         }
         for (i, o) in model.others.enumerated() {
-            lines.append(account(o, fake: i + 1).idealWidth + small(lastSeen(o.updated)))
+            lines.append(account(o, fake: i + 1).idealWidth + small(lastSeen(o.updated, now: model.now)))
         }
         return min(420, max(300, (lines.max() ?? 0) + 8 + 2 * 14))
     }
@@ -617,7 +622,7 @@ struct PopoverView: View {
     }
 
     func updatedText(_ d: Date) -> String {
-        let s = Int(Date().timeIntervalSince(d))
+        let s = Int(model.now.timeIntervalSince(d))
         return s < 60 ? "Updated just now" : "Updated \(s / 60)m ago"
     }
 }
@@ -679,6 +684,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var panel: DropdownPanel!
     var host: NSHostingView<PopoverView>!
     var timer: Timer?
+    var clockTimer: Timer?
     var outsideClick: Any?
     var escapeKey: Any?
 
@@ -730,6 +736,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         timer = Timer.scheduledTimer(withTimeInterval: 120, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.model.refresh() }
         }
+        clockTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
+            Task { @MainActor in if self?.panel.isVisible == true { self?.model.now = Date() } }
+        }
     }
 
     func updateIcon() {
@@ -760,6 +769,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func open() {
         if UserDefaults.standard.object(forKey: "refreshOnOpen") as? Bool ?? true { model.refresh() }
+        model.now = Date()
         layoutPanel()
         panel.orderFrontRegardless()
         panel.makeKey()
