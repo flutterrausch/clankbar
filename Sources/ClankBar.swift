@@ -459,6 +459,8 @@ struct UsageBar: View {
 struct LimitView: View {
     let limit: Limit
     let now: Date
+    /// Off for an account that isn't signed in: it isn't being used, so it won't run out.
+    var showsRunsOut = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -480,7 +482,7 @@ struct LimitView: View {
             }
             .font(.system(size: 11))
             .foregroundStyle(.secondary)
-            if let r = limit.runsOut(at: now) {
+            if showsRunsOut, let r = limit.runsOut(at: now) {
                 Text(r).font(.system(size: 11)).foregroundStyle(severity >= 0.5 ? Color.orange : Color.secondary)
             }
         }
@@ -529,7 +531,7 @@ struct OtherAccountView: View {
             }
             .foregroundStyle(.secondary)
             ForEach(snapshot.limits.map { $0.aged(at: now) }) { l in
-                LimitView(limit: l, now: now)
+                LimitView(limit: l, now: now, showsRunsOut: false)
             }
         }
         .opacity(0.55)
@@ -737,7 +739,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { @MainActor in self?.model.refresh() }
         }
         clockTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
-            Task { @MainActor in if self?.panel.isVisible == true { self?.model.now = Date() } }
+            Task { @MainActor in
+                guard let self, self.panel.isVisible else { return }
+                self.model.now = Date()
+                self.layoutPanel()  // a line like "Runs out" can appear or disappear as time passes
+            }
         }
     }
 
