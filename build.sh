@@ -29,7 +29,11 @@ cat > "$APP/Contents/Info.plist" <<'EOF'
 </plist>
 EOF
 
-codesign --force --sign - "$APP"
+# An "Apple Development" identity keeps the app's identity stable across rebuilds, so Keychain
+# access and firewall rules (LuLu, Little Snitch) stick. Without one, sign ad hoc.
+IDENTITY=$(security find-identity -v -p codesigning | awk -F'"' '/"Apple Development/ {print $2; exit}')
+codesign --force --sign "${IDENTITY:--}" "$APP"
+echo "Signed with: ${IDENTITY:-ad hoc}"
 
 pkill -x ClankBar 2>/dev/null || true
 if [ -d /Applications/ClankBar.app ]; then trash /Applications/ClankBar.app; fi

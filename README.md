@@ -44,7 +44,7 @@ You need macOS 14 or later and Swift, from either Xcode or Apple's free Command 
 
 The script builds `ClankBar.app` for your Mac (Apple silicon or Intel) and installs it to `/Applications`. The app has no dependencies, updater or analytics.
 
-The build is signed locally, not with a developer certificate. Gatekeeper doesn't block it, because macOS only checks apps downloaded from the internet. The first time ClankBar reads `Claude Safe Storage`, macOS asks whether to allow access to that Keychain item. Choose **Always Allow**.
+The script signs with your "Apple Development" certificate if you have one (from Xcode), else ad hoc. Gatekeeper doesn't block either, because macOS only checks apps downloaded from the internet. The first time ClankBar reads `Claude Safe Storage`, macOS asks whether to allow access to that Keychain item. Choose **Always Allow**. With ad-hoc signing every rebuild counts as a new app, so macOS (and a firewall like LuLu) may ask again after each one.
 
 ## How it works and caveats
 
