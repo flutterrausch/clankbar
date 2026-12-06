@@ -9,7 +9,7 @@ mkdir -p "$APP/Contents/MacOS"
 
 # Builds for this Mac's architecture (arm64 or x86_64).
 swiftc -O -parse-as-library -swift-version 5 -target "$(uname -m)-apple-macos14.0" \
-  -o "$APP/Contents/MacOS/ClankBar" Sources/ClankBar.swift
+  -o "$APP/Contents/MacOS/ClankBar" Sources/*.swift
 
 cat > "$APP/Contents/Info.plist" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
