@@ -350,8 +350,9 @@ struct PopoverView: View {
             lines.append(account(s, fake: 0).idealWidth + max(small("Updated just now"), small("Updated 99m ago")))
         }
         for (i, o) in model.others.enumerated() {
+            // A live row is under 5 minutes old, so "Updated just now" is its longest text.
             lines.append(account(o, fake: i + 1).idealWidth
-                         + max(small(lastSeen(o.updated, now: model.now)), small(cliText(model.now, now: model.now.addingTimeInterval(5940)))))
+                         + small(model.isLive(o) ? cliText(model.now, now: model.now) : lastSeen(o.updated, now: model.now)))
         }
         return min(420, max(300, (lines.max() ?? 0) + 8 + 2 * 14))
     }
