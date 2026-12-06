@@ -10,7 +10,8 @@ struct Limit: Identifiable, Codable {
     let used: Double
     let resetsAt: Date?
     let window: TimeInterval
-    /// Set on a stored limit whose window has reset since it was last read.
+    /// Set on a stored limit whose window has reset since it was last read. Its usage since
+    /// then is unknown: something else (the CLI, t3code) may have spent it.
     var wasResetAt: Date? = nil
 
     var left: Double { max(0, 100 - used) }
@@ -52,7 +53,7 @@ struct Limit: Identifiable, Codable {
         return "Runs out in \(relative(now.addingTimeInterval(runout), now: now))"
     }
 
-    /// A stored value brought up to date: once the reset time has passed, the window is empty again.
+    /// A stored value brought up to date: once the reset time has passed, the old usage is void.
     func aged(at now: Date) -> Limit {
         guard let resetsAt, resetsAt <= now else { return self }
         return Limit(id: id, label: label, used: 0, resetsAt: nil, window: window, wasResetAt: resetsAt)
@@ -111,7 +112,7 @@ enum AccountStore {
     }
 
     static func others(than email: String?) -> [Snapshot] {
-        all().values.filter { $0.email != email }.sorted { $0.email < $1.email }
+        all().values.filter { $0.email.lowercased() != email?.lowercased() }.sorted { $0.email < $1.email }
     }
 }
 

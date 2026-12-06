@@ -10,7 +10,9 @@ A tiny macOS menu bar app that shows your Claude 5-hour and weekly limits for **
 
 **Most usage trackers are built for Claude Code, not the desktop app.** Tools like CodexBar and OpenUsage get their Claude login from Claude Code or your browser. They don't see which account the desktop app is signed into, so after you switch accounts there they keep showing the old one.
 
-ClankBar reads only the desktop app's own claude.ai session, fresh on every refresh, so it follows your account switches.
+ClankBar reads the desktop app's own claude.ai session, fresh on every refresh, so it follows your account switches.
+
+**The CLI may bill a different account.** Claude Code in a terminal, and tools that run it like t3code, use the Claude Code CLI's own login, not the desktop app's. Switching accounts in the desktop app doesn't change it. So while the desktop app shows one account, the CLI can quietly use up another one's limits. ClankBar shows that account live too.
 
 ## What it shows
 
@@ -19,7 +21,8 @@ ClankBar reads only the desktop app's own claude.ai session, fresh on every refr
   <img src="docs/menubar.png" width="116" alt="ClankBar menu bar icon: two stacked bars between other menu bar items">
 
 - **Dropdown:** a bar for each limit with a pace marker, % left, reset time, whether you're ahead or behind an even pace, and a "Runs out in …" warning when you're on track to hit the limit early.
-- **Other accounts:** every account ClankBar has seen is shown below in the same layout, dimmed, marked "Last seen …" with the numbers from that time. Windows whose reset time has passed since then show as reset. It only stores those numbers, never logins.
+- **Claude Code's account:** when the Claude Code CLI is logged into a different account than the desktop app, that account is shown below with current numbers, marked "Claude Code · Updated …". This works while the CLI's login is fresh, which it is while the CLI or t3code is in use.
+- **Other accounts:** every other account ClankBar has seen is shown dimmed, marked "Last seen …" with the numbers from that time. A window whose reset time has passed since then shows as "Unknown", because something else may have used it after the reset. ClankBar only stores those numbers, never logins.
 - **Fake Accounts:** a dropdown option that shows placeholder names and addresses instead of the real ones, for screenshots. It only changes what's displayed.
 
 ## Switching accounts
@@ -47,8 +50,10 @@ The build is signed locally, not with a developer certificate. Gatekeeper doesn'
 
 - The app reads the Claude desktop app's cookie database and decrypts it with the `Claude Safe Storage` Keychain item. It then calls claude.ai's usage endpoint, the same one behind the usage page in Claude's settings. It does this every 2 minutes, and again each time you open the dropdown (turn off **Refresh on Open** in the dropdown to skip that).
 - The session cookie stays in memory and is only ever sent to claude.ai.
-- The usage endpoint is undocumented and may change or break at any time.
-- Claude's consumer terms restrict automated access. A read-only usage check is low-risk, but use it at your own discretion.
+- It also reads the Claude Code CLI's login from the `Claude Code-credentials` Keychain item, read-only: it never stores, renews or changes it, and skips it once it has expired. The token is only ever sent to api.anthropic.com, to Claude Code's own usage endpoint (the one behind `/usage`), at most every 90 seconds.
+- To bill t3code and the CLI to a different account, log the CLI in to it: run `claude`, then `/login`.
+- The usage endpoints are undocumented and may change or break at any time.
+- Claude's consumer terms restrict automated access, and Anthropic doesn't let third-party apps collect Claude logins. ClankBar only reads the logins already on your Mac, for read-only usage checks, and never stores them. That's low-risk, but use it at your own discretion.
 - Not affiliated with Anthropic.
 
 ## License

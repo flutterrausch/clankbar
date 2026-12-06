@@ -17,6 +17,10 @@ final class UsageModel: ObservableObject {
     @Published var notice: String?
     @Published var others = AccountStore.others(than: nil)
     @Published var loading = false
+    /// The Claude Code CLI's account while it's a different one than the desktop app's and its
+    /// numbers are current; shown live instead of "Last seen".
+    @Published var cliEmail: String?
+    private var lastCLICheck = Date.distantPast
     /// The time every relative text is computed against. Ticked by the app delegate, because
     /// SwiftUI skips redrawing views whose limits haven't changed, which froze their countdowns.
     @Published var now = Date()
@@ -32,7 +36,6 @@ final class UsageModel: ObservableObject {
                 snapshot = s
                 now = s.updated
                 if s.email != ClaudeAPI.unknownEmail { AccountStore.save(s) }
-                others = AccountStore.others(than: s.email)
                 error = nil
                 notice = nil
                 retries = 0
@@ -54,9 +57,25 @@ final class UsageModel: ObservableObject {
                     retries = 0
                 }
             }
+            await refreshCLI()
+            others = AccountStore.others(than: snapshot?.email)
             loading = false
             onChange?()
         }
+    }
+
+    /// At most every 90 s: menu opens and the desktop retries shouldn't add calls to this endpoint.
+    private func refreshCLI() async {
+        guard Date().timeIntervalSince(lastCLICheck) >= 90 else { return }
+        lastCLICheck = Date()
+        guard let s = await ClaudeCode.fetch() else { cliEmail = nil; return }
+        let isDesktop = s.email.lowercased() == snapshot?.email.lowercased()
+        if !isDesktop { AccountStore.save(s) }
+        cliEmail = isDesktop ? nil : s.email
+    }
+
+    func isLive(_ s: Snapshot) -> Bool {
+        s.email == cliEmail && now.timeIntervalSince(s.updated) < 300
     }
 
     private let pathMonitor = NWPathMonitor()
@@ -167,7 +186,7 @@ struct UsageBar: View {
 struct LimitView: View {
     let limit: Limit
     let now: Date
-    /// Off for an account that isn't signed in: it isn't being used, so it won't run out.
+    /// Off for an account whose numbers aren't current: they can't say when it runs out.
     var showsRunsOut = true
 
     var body: some View {
@@ -175,13 +194,15 @@ struct LimitView: View {
             HStack(alignment: .firstTextBaseline) {
                 Text(limit.label).font(.system(size: 13, weight: .semibold))
                 Spacer()
-                Text("\(Int(limit.left.rounded()))% left").font(.system(size: 12)).monospacedDigit()
+                Text(limit.wasResetAt == nil ? "\(Int(limit.left.rounded()))% left" : "Unknown")
+                    .font(.system(size: 12)).monospacedDigit()
             }
             let severity = limit.severity(at: now)
-            UsageBar(severity: severity, left: limit.left, expectedLeft: limit.expected(at: now).map { 100 - $0 })
+            UsageBar(severity: severity, left: limit.wasResetAt == nil ? limit.left : 0,
+                     expectedLeft: limit.expected(at: now).map { 100 - $0 })
             HStack {
                 if let r = limit.resetsAt { Text("Reset \(relative(r, now: now))") }
-                else if let r = limit.wasResetAt { Text("Reset at \(clock(r, now: now))") }
+                else if let r = limit.wasResetAt { Text("Reset at \(clock(r, now: now)), not checked since") }
                 else { Text("Not started yet") }
                 Spacer()
                 if let p = limit.paceText(at: now) {
@@ -224,10 +245,21 @@ struct AccountLabel: View {
 /// "Last seen 19:59" next to an account that isn't active.
 func lastSeen(_ date: Date, now: Date) -> String { "Last seen \(clock(date, now: now))" }
 
-/// An account that isn't active in the desktop app, from its last-seen numbers: same layout, dimmed.
+/// "Updated just now" / "Updated 3m ago".
+func updatedText(_ date: Date, now: Date) -> String {
+    let s = Int(now.timeIntervalSince(date))
+    return s < 60 ? "Updated just now" : "Updated \(s / 60)m ago"
+}
+
+/// Next to the Claude Code CLI's account while its numbers are current.
+func cliText(_ date: Date, now: Date) -> String { "Claude Code · \(updatedText(date, now: now))" }
+
+/// An account that isn't active in the desktop app: same layout, dimmed. Its last-seen numbers,
+/// or current ones while it's the Claude Code CLI's account (`live`).
 struct OtherAccountView: View {
     let snapshot: Snapshot
     let account: AccountLabel
+    let live: Bool
     let now: Date
 
     var body: some View {
@@ -235,14 +267,15 @@ struct OtherAccountView: View {
             HStack(alignment: .firstTextBaseline) {
                 account
                 Spacer(minLength: 8)
-                Text(lastSeen(snapshot.updated, now: now)).font(.system(size: 11)).fixedSize()
+                Text(live ? cliText(snapshot.updated, now: now) : lastSeen(snapshot.updated, now: now))
+                    .font(.system(size: 11)).fixedSize()
             }
             .foregroundStyle(.secondary)
             ForEach(snapshot.limits.map { $0.aged(at: now) }) { l in
-                LimitView(limit: l, now: now, showsRunsOut: false)
+                LimitView(limit: l, now: now, showsRunsOut: live)
             }
         }
-        .opacity(0.55)
+        .opacity(live ? 0.8 : 0.55)
     }
 }
 
@@ -270,7 +303,7 @@ struct PopoverView: View {
                 Spacer(minLength: 8)
                 if model.loading { ProgressView().controlSize(.small) }
                 else if let s = model.snapshot {
-                    Text(updatedText(s.updated)).font(.system(size: 11)).fixedSize()
+                    Text(updatedText(s.updated, now: model.now)).font(.system(size: 11)).fixedSize()
                 }
             }
             .foregroundStyle(.secondary)
@@ -290,7 +323,7 @@ struct PopoverView: View {
             }
             ForEach(Array(model.others.enumerated()), id: \.element.email) { i, o in
                 Divider()
-                OtherAccountView(snapshot: o, account: account(o, fake: i + 1), now: model.now)
+                OtherAccountView(snapshot: o, account: account(o, fake: i + 1), live: model.isLive(o), now: model.now)
             }
             Divider()
             VStack(alignment: .leading, spacing: 2) {
@@ -317,7 +350,8 @@ struct PopoverView: View {
             lines.append(account(s, fake: 0).idealWidth + max(small("Updated just now"), small("Updated 99m ago")))
         }
         for (i, o) in model.others.enumerated() {
-            lines.append(account(o, fake: i + 1).idealWidth + small(lastSeen(o.updated, now: model.now)))
+            lines.append(account(o, fake: i + 1).idealWidth
+                         + max(small(lastSeen(o.updated, now: model.now)), small(cliText(model.now, now: model.now.addingTimeInterval(5940)))))
         }
         return min(420, max(300, (lines.max() ?? 0) + 8 + 2 * 14))
     }
@@ -329,11 +363,6 @@ struct PopoverView: View {
             try? on ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister()
             model.objectWillChange.send()
         })
-    }
-
-    func updatedText(_ d: Date) -> String {
-        let s = Int(model.now.timeIntervalSince(d))
-        return s < 60 ? "Updated just now" : "Updated \(s / 60)m ago"
     }
 }
 

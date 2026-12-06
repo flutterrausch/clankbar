@@ -150,10 +150,7 @@ enum ClaudeAPI {
         if let c = accountCache, c.session == session { (email, name) = (c.email, c.name) }
         else if let account = try? await get("/api/account", cookies: ck) {
             email = account["email_address"] as? String
-            // Like the desktop app: the name Claude calls you, else the first name.
-            let display = (account["display_name"] as? String)?.trimmingCharacters(in: .whitespaces)
-            let first = (account["full_name"] as? String)?.split(separator: " ").first.map(String.init)
-            name = display?.isEmpty == false ? display : first
+            name = displayName(account["display_name"] as? String, full: account["full_name"] as? String)
             if let email { accountCache = (session, email, name) }
         }
 
